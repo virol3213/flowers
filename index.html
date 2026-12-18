@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Flores digitales</title>
+<style>
+  html,body{margin:0;height:100%;background:#050205;overflow:hidden}
+  canvas{position:fixed;inset:0;width:100%;height:100%;image-rendering:pixelated;touch-action:none;cursor:grab}
+  #cap{
+    position:fixed;left:0;right:0;bottom:6%;text-align:center;padding:0 16px;
+    color:#f6d3de;font:500 clamp(14px,2.2vw,20px)/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;
+    letter-spacing:.04em;text-shadow:0 0 12px #e0568f88;pointer-events:none
+  }
+  #cap small{display:block;opacity:.5;margin-top:6px;font-size:.7em;letter-spacing:.08em}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="cap"><span id="t"></span><small>arrastra para girar · toca para volver a empezar</small></div>
+
+<script>
+/* ============================================================
+   RAMO DE FLORES EN PÍXELES (nube de puntos 3D)
+   Cambia el texto:  index.html?para=Tu nombre
+   ============================================================ */
+(() => {
+  const TAU = Math.PI * 2;
+  const clamp = (x, a = 0, b = 1) => x < a ? a : x > b ? b : x;
+  const ease = t => t * t * (3 - 2 * t);
+  const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+  function mulberry32(a){return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+  const R = mulberry32(181226);
+  const rr = (a, b) => a + (b - a) * R();
+  const gauss = () => { let s = 0; for (let k = 0; k < 4; k++) s += R(); return (s - 2) * 1.7; };
+  function frame(a) {
+    const h = Math.abs(a[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    const u = norm(cross(h, a));
+    const v = cross(a, u);
+    return [u, v];
+  }
+
+  /* ---------- almacén de puntos ---------- */
+  const MAXN = 130000;
+  const tx = new Float32Array(MAXN), ty = new Float32Array(MAXN), tz = new Float32Array(MAXN);
+  const nx = new Float32Array(MAXN), ny = new Float32Array(MAXN), nz = new Float32Array(MAXN);
+  const cr = new Uint8Array(MAXN), cg = new Uint8Array(MAXN), cb = new Uint8Array(MAXN);
+  const dI = new Float32Array(MAXN), dO = new Float32Array(MAXN);
+  const ix = new Float32Array(MAXN), iy = new Float32Array(MAXN), iz = new Float32Array(MAXN);
+  const ox = new Float32Array(MAXN), oy = new Float32Array(MAXN), oz = new Float32Array(MAXN);
+  let n = 0;
+
+  function add(x, y, z, Nx, Ny, Nz, c, j = 0.05) {
+    if (n >= MAXN) return;
+    const k = 1 + (R() - 0.5) * 2 * j;
+    tx[n] = x; ty[n] = y; tz[n] = z; nx[n] = Nx; ny[n] = Ny; nz[n] = Nz;
+    cr[n] = clamp(c[0] * k, 0, 255); cg[n] = clamp(c[1] * k, 0, 255); cb[n] = clamp(c[2] * k, 0, 255);
+    dI[n] = 0.5 * R() + 0.5 * clamp((y + 2.1) / 3.4);          // se forma de abajo hacia arriba
+    dO[n] = 0.5 * R() + 0.5 * clamp(1 - (x + 1.7) / 3.4);      // se deshace de derecha a izquierda
+    ix[n] = -(2.5 + R() * 5); iy[n] = (R() - 0.4) * 3.5; iz[n] = (R() - 0.5) * 4;
+    ox[n] = 2.5 + R() * 6;    oy[n] = (R() - 0.2) * 3;   oz[n] = (R() - 0.5) * 4;
+    n++;
+  }
+
+  /* ---------- papel rosa (cono) ---------- */
+  const rc = v => 0.12 + 1.22 * Math.pow(v, 0.92);
+  const CONE_Y0 = -1.95, CONE_H = 2.0;
+  function cone() {
+    for (let i = 0; i < 34000; i++) {
+      const u = R() * TAU, v = Math.sqrt(R());
+      const fold = 1 + 0.09 * v * Math.sin(u * 7 + v * 5) + 0.05 * v * Math.sin(u * 13 - v * 3);
+      const dfd = 0.09 * v * 7 * Math.cos(u * 7 + v * 5) + 0.05 * v * 13 * Math.cos(u * 13 - v * 3);
+      const r = rc(v) * fold + 0.12 * Math.pow(v, 12);
+      const y = CONE_Y0 + CONE_H * v;
+      const cu = Math.cos(u), su = Math.sin(u);
+      const N = norm([cu + su * dfd, -0.6, su - cu * dfd]);
+      const t = 0.5 + 0.5 * Math.sin(u * 7 + v * 5);
+      let c = mix([188, 98, 124], [234, 152, 172], t);
+      if (v > 0.93) c = mix(c, [246, 190, 204], (v - 0.93) / 0.07 * 0.7);
+      add(r * cu, y, r * su, N[0], N[1], N[2], c, 0.05);
+    }
+    // hoja delantera que se solapa
+    for (let i = 0; i < 6000; i++) {
+      const u = Math.PI / 2 + rr(-0.95, 0.95), v = 0.12 + 0.88 * Math.sqrt(R());
+      const edge = Math.abs(u - Math.PI / 2) / 0.95;
+      const fold = 1 + 0.05 * v * Math.sin(u * 9 + 1.3);
+      const r = rc(v) * fold * 1.04 + 0.12 * Math.pow(v, 12);
+      const cu = Math.cos(u), su = Math.sin(u);
+      const N = norm([cu, -0.6, su]);
+      let c = mix([226, 138, 160], [244, 176, 194], 0.5 + 0.5 * Math.sin(u * 9));
+      if (edge > 0.93) c = [248, 200, 212];
+      add(r * cu, CONE_Y0 + CONE_H * v, r * su, N[0], N[1], N[2], c, 0.04);
+    }
+    // envoltorio de abajo
+    for (let i = 0; i < 2200; i++) {
+      const u = R() * TAU, y = rr(-2.06, -1.62);
+      const r = 0.15 + 0.03 * Math.sin(u * 6 + y * 14) + (y + 2.06) * 0.1;
+      add(r * Math.cos(u), y, r * Math.sin(u), Math.cos(u), 0, Math.sin(u), mix([226, 140, 164], [244, 176, 194], R()), 0.05);
+    }
+    for (let i = 0; i < 400; i++) {
+      const u = R() * TAU, r = 0.16 * Math.sqrt(R());
+      add(r * Math.cos(u), -2.07, r * Math.sin(u), 0, -1, 0, [214, 120, 146], 0.05);
+    }
+  }
+
+  /* ---------- lazo blanco ---------- */
+  function bow() {
+    const y0 = -1.74, r0 = rc((y0 - CONE_Y0) / CONE_H) + 0.02;
+    for (let i = 0; i < 1100; i++) {
+      const u = R() * TAU, y = y0 + rr(-0.035, 0.035);
+      add((r0 + 0.012) * Math.cos(u), y, (r0 + 0.012) * Math.sin(u), Math.cos(u), 0, Math.sin(u), [232, 224, 230], 0.04);
+    }
+    const loops = [[-1, 0.45], [1, -0.45]];
+    for (const [s, rot] of loops) {
+      for (let i = 0; i < 700; i++) {
+        const t = R() * TAU, a = 0.2, b = 0.1;
+        let lx = a * Math.cos(t) + a, ly = b * Math.sin(t);
+        const cr_ = Math.cos(rot * s), sr = Math.sin(rot * s);
+        const X = s * (lx * cr_ - ly * sr) * 1.0, Y = lx * sr * s * s + ly * cr_;
+        add(X, y0 + Y * 0.9 + 0.02, r0 + 0.05 + R() * 0.03, 0, 0, 1, [238, 232, 238], 0.05);
+      }
+    }
+    for (const s of [-1, 1]) {
+      for (let i = 0; i < 260; i++) {
+        const t = R();
+        add(s * (0.04 + 0.1 * t), y0 - 0.02 - 0.3 * t, r0 + 0.06 + R() * 0.02, 0, 0, 1, [226, 218, 226], 0.05);
+      }
+    }
+  }
+
+  /* ---------- rosa ---------- */
+  const PALS = [
+    [[210, 104, 132], [188, 82, 112], [228, 150, 166], [166, 66, 92], [238, 182, 192], [136, 52, 76]],
+    [[156, 96, 88], [124, 72, 68], [182, 122, 110], [98, 56, 56], [196, 142, 128], [140, 80, 76]],
+    [[232, 198, 188], [210, 160, 152], [240, 214, 206], [190, 130, 130], [244, 224, 216], [176, 112, 118]],
+  ];
+  function rose(C, A, Rr, pal, N) {
+    const [u, v] = frame(A), ga = 2.399963, rot = R() * TAU;
+    for (let i = 0; i < N; i++) {
+      const t = (i + 0.5) / N, s = Math.sqrt(t), th = i * ga + rot;
+      const ring = s * 5.2, k = Math.floor(ring), ph = ring - k;
+      const rho = Rr * s * (1 + 0.07 * Math.sin(th * 3 + ring * 2.1));
+      const h = Rr * (0.55 * Math.pow(1 - s, 1.2) + 0.14 * Math.sin(ph * Math.PI));
+      const cd = Math.cos(th), sd = Math.sin(th);
+      const e = [u[0]*cd + v[0]*sd, u[1]*cd + v[1]*sd, u[2]*cd + v[2]*sd];
+      const N_ = norm([A[0] + e[0]*s*0.7, A[1] + e[1]*s*0.7, A[2] + e[2]*s*0.7]);
+      const c0 = pal[k % pal.length];
+      const sh = (0.72 + 0.28 * s) * (ph > 0.85 ? 1.1 : 1);
+      add(C[0] + e[0]*rho + A[0]*h + gauss()*0.004, C[1] + e[1]*rho + A[1]*h + gauss()*0.004, C[2] + e[2]*rho + A[2]*h + gauss()*0.004,
+          N_[0], N_[1], N_[2], [c0[0]*sh, c0[1]*sh, c0[2]*sh], 0.06);
+    }
+  }
+
+  /* ---------- lirio ---------- */
+  function lily(C, A, Ls) {
+    const [u, v] = frame(A), rot = R() * TAU;
+    for (let p = 0; p < 6; p++) {
+      const inner = p % 2 === 1;
+      const phi = rot + p * (TAU / 6), L = Ls * (inner ? 0.9 : 1), wm = inner ? 1.12 : 1;
+      const er = [u[0]*Math.cos(phi) + v[0]*Math.sin(phi), u[1]*Math.cos(phi) + v[1]*Math.sin(phi), u[2]*Math.cos(phi) + v[2]*Math.sin(phi)];
+      const et = [-u[0]*Math.sin(phi) + v[0]*Math.cos(phi), -u[1]*Math.sin(phi) + v[1]*Math.cos(phi), -u[2]*Math.sin(phi) + v[2]*Math.cos(phi)];
+      for (let i = 0; i < 640; i++) {
+        const s = Math.pow(R(), 0.85), w = R() * 2 - 1;
+        const W = 0.21 * L * (Math.sin(Math.PI * Math.pow(s, 0.72)) * 0.92 + 0.08 * (1 - s)) * wm;
+        const rad = L * s * (0.92 - 0.25 * s * s);
+        const hh = L * (0.62 * s - 0.82 * s * s) + 0.6 * W * w * w * (0.3 + s) + (inner ? 0.02 * L : 0);
+        const X = C[0] + er[0]*rad + et[0]*W*w + A[0]*hh;
+        const Y = C[1] + er[1]*rad + et[1]*W*w + A[1]*hh;
+        const Z = C[2] + er[2]*rad + et[2]*W*w + A[2]*hh;
+        const k1 = 0.35 - 1.0 * s * s;
+        const N_ = norm([A[0] + er[0]*k1 - et[0]*0.6*w, A[1] + er[1]*k1 - et[1]*0.6*w, A[2] + er[2]*k1 - et[2]*0.6*w]);
+        const edgeF = clamp((Math.abs(w) - 0.55) / 0.45);
+        let col = mix([196, 40, 112], [236, 86, 152], clamp(s * 1.2));
+        col = mix(col, [250, 214, 228], edgeF * 0.85 * (0.4 + 0.6 * s));
+        col = mix(col, [150, 22, 84], Math.exp(-w * w * 40) * (1 - s * 0.4) * 0.55);
+        if (s < 0.28) col = mix(col, [196, 214, 120], (0.28 - s) / 0.28 * 0.85);
+        if (s > 0.12 && s < 0.72 && Math.abs(w) < 0.72 && R() < 0.045) col = [120, 16, 60];
+        add(X, Y, Z, N_[0], N_[1], N_[2], col, 0.05);
+      }
+    }
+    for (let k = 0; k < 6; k++) {
+      const phi = rot + k * (TAU / 6) + 0.2;
+      const er = [u[0]*Math.cos(phi) + v[0]*Math.sin(phi), u[1]*Math.cos(phi) + v[1]*Math.sin(phi), u[2]*Math.cos(phi) + v[2]*Math.sin(phi)];
+      for (let i = 0; i < 40; i++) {
+        const s = i / 39;
+        const hgt = Ls * (0.08 + 0.26 * s), rad = Ls * 0.28 * s * s;
+        add(C[0] + A[0]*hgt + er[0]*rad, C[1] + A[1]*hgt + er[1]*rad, C[2] + A[2]*hgt + er[2]*rad, A[0], A[1], A[2], [236, 226, 200], 0.04);
+      }
+      for (let i = 0; i < 6; i++) {
+        const hgt = Ls * 0.34, rad = Ls * 0.28;
+        add(C[0] + A[0]*hgt + er[0]*rad + gauss()*0.01, C[1] + A[1]*hgt + er[1]*rad + gauss()*0.01, C[2] + A[2]*hgt + er[2]*rad + gauss()*0.01, A[0], A[1], A[2], [118, 34, 22], 0.08);
+      }
+    }
+  }
+
+  /* ---------- hojas y florecitas ---------- */
+  function leaves() {
+    for (let k = 0; k < 13; k++) {
+      const u = k / 13 * TAU + rr(-0.15, 0.15);
+      const dir = norm([Math.cos(u) * 0.85, 0.55, Math.sin(u) * 0.85]);
+      const side = [-Math.sin(u), 0, Math.cos(u)];
+      const base = [Math.cos(u) * 1.12, -0.05, Math.sin(u) * 1.12], len = rr(0.42, 0.6);
+      for (let i = 0; i < 230; i++) {
+        const s = R(), w = R() * 2 - 1, wid = 0.11 * Math.sin(Math.PI * Math.pow(s, 0.8));
+        const droop = 0.3 * s * s;
+        add(base[0] + dir[0]*s*len + side[0]*w*wid, base[1] + dir[1]*s*len - droop + Math.abs(w) * 0.01, base[2] + dir[2]*s*len + side[2]*w*wid,
+            0, 1, 0, mix([34, 82, 56], [70, 128, 84], R() * (1 - Math.abs(w) * 0.5)), 0.08);
+      }
+    }
+  }
+  function buds(O, RD) {
+    const cols = [[236, 218, 190], [196, 96, 44], [112, 62, 54], [226, 180, 170], [170, 60, 100]];
+    for (let k = 0; k < 110; k++) {
+      const pol = Math.acos(1 - (1 - Math.cos(1.35)) * R()), az = R() * TAU;
+      const d = [Math.sin(pol) * Math.cos(az), Math.cos(pol), Math.sin(pol) * Math.sin(az)];
+      const c = cols[(R() * cols.length) | 0], rad = RD + 0.1;
+      for (let i = 0; i < 12; i++) {
+        add(O[0] + d[0]*rad + gauss()*0.03, O[1] + d[1]*rad + gauss()*0.03, O[2] + d[2]*rad + gauss()*0.03, d[0], d[1], d[2], c, 0.1);
+      }
+    }
+  }
+
+  /* ---------- construir el ramo ---------- */
+  cone();
+  bow();
+  (function dome() {
+    const O = [0, -0.35, 0], RD = 1.02, NF = 27, maxPolar = 80 * Math.PI / 180;
+    for (let i = 0; i < NF; i++) {
+      const cosP = 1 - (1 - Math.cos(maxPolar)) * (i + 0.5) / NF;
+      const pol = Math.acos(cosP), az = i * 2.399963 + 0.6;
+      const d = [Math.sin(pol) * Math.cos(az), cosP, Math.sin(pol) * Math.sin(az)];
+      const C = [O[0] + d[0]*RD, O[1] + d[1]*RD, O[2] + d[2]*RD];
+      const A = norm([d[0], d[1] + 0.15, d[2]]);
+      if (i % 4 === 1) lily(C, A, rr(0.46, 0.56));
+      else {
+        const q = R(), pal = q < 0.55 ? PALS[0] : q < 0.8 ? PALS[1] : PALS[2];
+        rose(C, A, rr(0.27, 0.34), pal, 1500);
+      }
+    }
+    buds(O, RD);
+  })();
+  leaves();
+
+  /* ---------- mariposa azul ---------- */
+  const bwx = [], bwy = [], bws = [], bwc = [];
+  for (const side of [-1, 1]) {
+    let got = 0;
+    while (got < 1700) {
+      const x = R() * 1.1, y = R() * 1.36 - 0.64;
+      const eU = Math.pow((x - 0.55) / 0.55, 2) + Math.pow((y - 0.30) / 0.42, 2);
+      const eL = Math.pow((x - 0.42) / 0.36, 2) + Math.pow((y + 0.33) / 0.30, 2);
+      if (eU >= 1 && eL >= 1) continue;
+      const d = Math.sqrt(Math.min(eU, eL));
+      let c = mix([30, 90, 225], [150, 214, 255], R() * 0.7);
+      if (d > 0.88) c = [8, 18, 60];
+      else if (d > 0.7 && d < 0.8 && R() < 0.22) c = [200, 232, 255];
+      else if (Math.sin(Math.atan2(y - 0.1, x) * 10) > 0.94) c = [20, 50, 150];
+      bwx.push(x); bwy.push(y); bws.push(side); bwc.push(c); got++;
+    }
+  }
+  for (let i = 0; i < 140; i++) { bwx.push(0); bwy.push(rr(-0.42, 0.42)); bws.push(1); bwc.push([16, 26, 80]); }
+  for (const s of [-1, 1]) for (let i = 0; i < 22; i++) {
+    const t = i / 21; bwx.push(0.02 + s * 0.2 * t); bwy.push(0.42 + 0.3 * t); bws.push(1); bwc.push([16, 26, 80]);
+  }
+  const NB = bwx.length;
+  const bfx = new Float32Array(bwx), bfy = new Float32Array(bwy);
+
+  /* ---------- pantalla ---------- */
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const BG = 0xFF050205;
+  let W = 0, H = 0, img, buf, zb;
+  function resize() {
+    const pxs = Math.max(3, Math.round(innerHeight / 330));
+    W = Math.max(120, Math.ceil(innerWidth / pxs)); H = Math.max(200, Math.ceil(innerHeight / pxs));
+    canvas.width = W; canvas.height = H;
+    img = ctx.createImageData(W, H);
+    buf = new Uint32Array(img.data.buffer);
+    zb = new Float32Array(W * H);
+  }
+  addEventListener('resize', resize);
+  resize();
+
+  const q = new URLSearchParams(location.search).get('para');
+  document.getElementById('t').textContent = q ? 'Para ' + q + ' 💐' : 'flores digitales que nunca se marchitan 🌸';
+
+  /* ---------- tiempos del ciclo (segundos) ---------- */
+  const tA = 3.4, tH = 10, tD = 3.2, tG = 1.4, CYC = tA + tH + tD + tG;
+  const LX = -0.4 / 1.12, LY = 0.7 / 1.12, LZ = 0.9 / 1.12;
+  let dragYaw = 0, t0 = performance.now() / 1000;
+
+  function render(time) {
+    const tt = time % CYC;
+    let ph, a = 1, qd = 0;
+    if (tt < tA) { ph = 0; a = tt / tA; }
+    else if (tt < tA + tH) ph = 1;
+    else if (tt < tA + tH + tD) { ph = 2; qd = (tt - tA - tH) / tD; }
+    else ph = 3;
+
+    buf.fill(BG); zb.fill(-1e9);
+
+    const hold = ph === 1 ? (tt - tA) / tH : 0;
+    const bz = ph === 1 ? Math.pow(Math.sin(Math.PI * hold), 2) : 0;
+    const zoom = 1 + 1.5 * bz, tyc = -0.4 + 0.65 * bz;
+    const scale = Math.min(H / 3.7, W / 3.3) * zoom;
+    const yaw = time * 0.55 + 0.3 * Math.sin(time * 0.37) + dragYaw, pitch = 0.24;
+    const cyw = Math.cos(yaw), syw = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const D = 7, hw = W * 0.5, hh = H * 0.5;
+
+    if (ph !== 3) {
+      for (let i = 0; i < n; i++) {
+        let x = tx[i], y = ty[i], z = tz[i], dust = false;
+        if (ph === 0) {
+          const e = ease(clamp((a - dI[i] * 0.55) / 0.45));
+          if (e < 1) { const k = 1 - e; x += ix[i] * k + Math.sin(time * 2.3 + i) * 0.05 * k; y += iy[i] * k; z += iz[i] * k; dust = true; }
+        } else if (ph === 2) {
+          const e = ease(clamp((qd - dO[i] * 0.6) / 0.4));
+          if (e > 0) { x += ox[i] * e + Math.sin(time * 2.3 + i) * 0.05 * e; y += oy[i] * e; z += oz[i] * e; dust = true; }
+        }
+        const x1 = x * cyw + z * syw, z1 = -x * syw + z * cyw;
+        const y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
+        const nx1 = nx[i] * cyw + nz[i] * syw, nz1 = -nx[i] * syw + nz[i] * cyw;
+        const ny2 = ny[i] * cp - nz1 * sp, nz2 = ny[i] * sp + nz1 * cp;
+        if (!dust && nz2 < -0.2) continue;
+        let m = 1;
+        if (!dust) {
+          const dt = nx1 * LX + ny2 * LY + nz2 * LZ;
+          m = (0.46 + 0.66 * (dt > 0 ? dt : 0)) * (0.8 + 0.2 * clamp((z2 + 1.8) / 3.6));
+        }
+        const f = D / (D - z2);
+        const sx = (hw + x1 * scale * f) | 0, sy = (hh - (y2 - tyc) * scale * f) | 0;
+        if (sx < 0 || sy < 0 || sx >= W - 1 || sy >= H - 1) continue;
+        let r = cr[i] * m, g = cg[i] * m, b = cb[i] * m;
+        r = r > 255 ? 255 : r | 0; g = g > 255 ? 255 : g | 0; b = b > 255 ? 255 : b | 0;
+        const col = 0xFF000000 | (b << 16) | (g << 8) | r;
+        const idx = sy * W + sx;
+        if (z2 > zb[idx]) { zb[idx] = z2; buf[idx] = col; }
+        if (!dust) {
+          if (z2 > zb[idx + 1]) { zb[idx + 1] = z2; buf[idx + 1] = col; }
+          if (z2 > zb[idx + W]) { zb[idx + W] = z2; buf[idx + W] = col; }
+          if (z2 > zb[idx + W + 1]) { zb[idx + W + 1] = z2; buf[idx + W + 1] = col; }
+        }
+      }
+    }
+
+    // mariposa (siempre vuela alrededor)
+    {
+      const psi = time * 0.8;
+      const bx = 1.3 * Math.cos(psi), by = 0.95 + 0.3 * Math.sin(psi * 1.7), bzz = 0.9 * Math.sin(psi) + 0.9;
+      const flap = 0.15 + 0.95 * (0.5 + 0.5 * Math.sin(time * 11));
+      const cf = Math.cos(flap), sf = Math.sin(flap), roll = 0.5 + 0.25 * Math.sin(psi * 1.3);
+      const cr_ = Math.cos(roll), sr = Math.sin(roll), bs = 0.34;
+      const sc0 = Math.min(H / 3.7, W / 3.3);
+      for (let i = 0; i < NB; i++) {
+        const body = bwx[i] === 0;
+        const X0 = bfx[i] * bws[i] * cf, Z0 = -bfx[i] * sf, Y0 = bfy[i];
+        const x = (X0 * cr_ - Y0 * sr) * bs + bx, y = (X0 * sr + Y0 * cr_) * bs + by, z = Z0 * bs + bzz;
+        const f = D / (D - z);
+        const sx = (hw + x * sc0 * f) | 0, sy = (hh - (y + 0.4) * sc0 * f) | 0;
+        if (sx < 0 || sy < 0 || sx >= W - 1 || sy >= H - 1) continue;
+        const c = bwc[i];
+        const col = 0xFF000000 | (c[2] << 16) | (c[1] << 8) | c[0];
+        const idx = sy * W + sx, zz = z + 0.5;
+        if (zz > zb[idx]) { zb[idx] = zz; buf[idx] = col; }
+        if (zz > zb[idx + 1]) { zb[idx + 1] = zz; buf[idx + 1] = col; }
+        if (!body) {
+          if (zz > zb[idx + W]) { zb[idx + W] = zz; buf[idx + W] = col; }
+          if (zz > zb[idx + W + 1]) { zb[idx + W + 1] = zz; buf[idx + W + 1] = col; }
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function loop() {
+    render(performance.now() / 1000 - t0);
+    requestAnimationFrame(loop);
+  }
+  window.__render = render;
+  window.__count = () => n;
+
+  /* ---------- interacción ---------- */
+  let down = false, lastX = 0, moved = 0;
+  canvas.addEventListener('pointerdown', e => { down = true; lastX = e.clientX; moved = 0; canvas.setPointerCapture(e.pointerId); canvas.style.cursor = 'grabbing'; });
+  canvas.addEventListener('pointermove', e => { if (!down) return; const dx = e.clientX - lastX; lastX = e.clientX; moved += Math.abs(dx); dragYaw += dx * 0.01; });
+  const up = () => { if (down && moved < 6) t0 = performance.now() / 1000; down = false; canvas.style.cursor = 'grab'; };
+  canvas.addEventListener('pointerup', up);
+  canvas.addEventListener('pointercancel', () => { down = false; });
+
+  loop();
+})();
+</script>
+</body>
+</html>
